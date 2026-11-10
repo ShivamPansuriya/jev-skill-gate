@@ -169,6 +169,36 @@ export function planOverrides(skills, scores, cfg, meta = {}) {
 }
 
 /**
+ * The plan as a stable document for other tools. Bump PLAN_SCHEMA_VERSION on any
+ * change a consumer could trip over.
+ *
+ * `score` is a probability only when `calibrated` is true; otherwise it is a
+ * rank-percentile and consumers should show `rank`. Both are null for skills
+ * kept without scoring.
+ */
+export const PLAN_SCHEMA_VERSION = 1;
+
+export function planToJson(result, settingsPath) {
+  const base = {
+    schemaVersion: PLAN_SCHEMA_VERSION,
+    provider: result.provider,
+    cached: result.cached,
+    settingsPath,
+  };
+  if (!result.plan) return { ...base, calibrated: false, skills: [], stats: null };
+  let rank = 0;
+  const skills = result.plan.decisions.map((d) => ({
+    name: d.skill.name,
+    score: d.score,
+    rank: d.score === null ? null : ++rank,
+    state: d.state,
+  }));
+  // A plan that bailed out on weak evidence scored nothing, so it has no scale to report.
+  const calibrated = rank > 0 && result.plan.stats.calibrated !== false;
+  return { ...base, calibrated, skills, stats: result.plan.stats };
+}
+
+/**
  * Full pipeline: discover -> signals -> score -> plan.
  * Never throws for provider problems; degrades to the local scorer instead, so a
  * session can never end up with an empty skill manifest because a key expired.

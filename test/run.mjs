@@ -19,9 +19,9 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { _internal } from "../src/discover.mjs";
-import { planOverrides, STATE_ON, STATE_NAME_ONLY, STATE_HIDDEN } from "../src/gate.mjs";
+import { planOverrides, planToJson, PLAN_SCHEMA_VERSION, STATE_ON, STATE_NAME_ONLY, STATE_HIDDEN } from "../src/gate.mjs";
 import { scoreLocally } from "../src/fallback.mjs";
-import { readJsonFile, writeJsonAtomic } from "../src/settings.mjs";
+import { applyOverrides, readJsonFile, releaseOverrides, restoreOverrides, writeJsonAtomic } from "../src/settings.mjs";
 import { DEFAULTS, loadConfig, maskKey, CONFIG_PATH } from "../src/config.mjs";
 import { scoreWithProvider } from "../src/runner.mjs";
 import { defineProvider } from "../src/providers/spec.mjs";
@@ -878,6 +878,53 @@ test("malformed json throws with the path named", () => {
     writeFileSync(p, "{not json");
     assert.throws(() => readJsonFile(p), /bad\.json/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("planToJson ranks scored skills and leaves kept ones null", () => {
+  const skill = (name) => ({ name, description: "d", approxTokens: 10 });
+  const decisions = [
+    { skill: skill("a"), score: 0.9, state: STATE_ON },
+    { skill: skill("b"), score: 0.1, state: STATE_HIDDEN },
+    { skill: skill("c"), score: null, state: STATE_ON },
+  ];
+  const doc = planToJson(
+    { provider: "x", cached: false, plan: { decisions, stats: { calibrated: true } } },
+    "/p/settings.local.json"
+  );
+  assert.equal(doc.schemaVersion, PLAN_SCHEMA_VERSION);
+  assert.equal(doc.calibrated, true);
+  assert.deepEqual(doc.skills.map((s) => [s.name, s.rank, s.state]), [
+    ["a", 1, STATE_ON],
+    ["b", 2, STATE_HIDDEN],
+    ["c", null, STATE_ON],
+  ]);
+});
+
+test("planToJson reports a disabled provider as an empty plan", () => {
+  const doc = planToJson({ provider: "disabled", cached: false, plan: null }, "/p/s.json");
+  assert.deepEqual(doc.skills, []);
+  assert.equal(doc.stats, null);
+});
+
+test("a released skill keeps the value another tool wrote, in every project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jev-gate-"));
+  try {
+    const a = join(dir, "a.json");
+    const b = join(dir, "b.json");
+    applyOverrides(a, { x: STATE_HIDDEN, y: STATE_HIDDEN });
+    releaseOverrides(a, ["x"]);
+    writeJsonAtomic(a, { skillOverrides: { x: "on", y: STATE_HIDDEN } });
+
+    // Another project's run replaces managed.keys; "x" must stay released in a.
+    applyOverrides(b, { x: STATE_HIDDEN });
+    applyOverrides(a, { x: STATE_HIDDEN });
+
+    assert.equal(readJsonFile(a).skillOverrides.x, "on");
+    assert.equal(readJsonFile(b).skillOverrides.x, STATE_HIDDEN);
+  } finally {
+    restoreOverrides();
     rmSync(dir, { recursive: true, force: true });
   }
 });

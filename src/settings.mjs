@@ -69,15 +69,16 @@ export function applyOverrides(settingsPath, overrides, { dryRun = false } = {})
     managed.settingsPath = settingsPath;
   }
 
+  const released = new Set(managed.released?.[settingsPath] || []);
   const userOwned = {};
   for (const [k, v] of Object.entries(existing)) {
-    if (!managed.keys.includes(k)) userOwned[k] = v;
+    if (!managed.keys.includes(k) || released.has(k)) userOwned[k] = v;
   }
 
   const next = { ...userOwned };
   let skippedUserOwned = 0;
   for (const [name, state] of Object.entries(overrides)) {
-    if (name in userOwned) {
+    if (name in userOwned || released.has(name)) {
       skippedUserOwned++;
       continue;
     }
@@ -95,10 +96,27 @@ export function applyOverrides(settingsPath, overrides, { dryRun = false } = {})
     writeJsonAtomic(settingsPath, settings);
   }
 
-  managed.keys = Object.keys(overrides).filter((k) => !(k in userOwned));
+  managed.keys = Object.keys(overrides).filter((k) => !(k in userOwned) && !released.has(k));
   saveManaged(managed);
 
   return { changed, next, previous: existing, skippedUserOwned, wrote: changed, settingsPath };
+}
+
+/**
+ * Hands skills over to another tool: from now on they are treated as set by
+ * hand in this settings file, whatever a previous run wrote for them.
+ *
+ * Tracked per settings file because managed.keys only describes the most
+ * recently gated project, so it cannot say who owns a key in any other one.
+ * `restore` clears it.
+ */
+export function releaseOverrides(settingsPath, names) {
+  const managed = loadManaged();
+  const released = new Set(managed.released?.[settingsPath] || []);
+  for (const name of names) released.add(name);
+  managed.released = { ...managed.released, [settingsPath]: [...released].sort() };
+  saveManaged(managed);
+  return { settingsPath, released: managed.released[settingsPath] };
 }
 
 /** Puts skillOverrides back exactly as it was before the first gated run. */

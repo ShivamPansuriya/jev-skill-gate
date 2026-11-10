@@ -309,6 +309,10 @@ jev-skill-gate uninstall   # remove the hook and restore
 
 `preview` is the one to run first. It prints every skill with its score and the state it would get.
 
+For other tools, `preview --json` prints the plan as one document on stdout: `schemaVersion`, `provider`, `calibrated`, `settingsPath`, `stats`, and `skills` with `name`, `score`, `rank` and `state`. `score` is a probability only when `calibrated` is true; `score` and `rank` are null for skills kept without scoring.
+
+`release <skill>...` hands skills to another tool. In that project's settings file they count as set by hand from then on, so later runs leave them alone. `restore` undoes it.
+
 ## How it decides
 
 At `SessionStart` there is no user prompt yet, so relevance is judged against what the project *is*: detected stack, top-level layout, current branch, recent commit subjects, dependency names, and a README excerpt. That becomes the `state` for a single Jev call carrying one `noul` question per skill — all evaluated in parallel against one shared read.

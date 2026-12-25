@@ -12,9 +12,10 @@ import {
   USER_PROVIDER_DIR,
 } from "../src/providers/index.mjs";
 import { setLogLevel, log } from "../src/log.mjs";
-import { buildPlan, STATE_ON, STATE_NAME_ONLY, STATE_HIDDEN } from "../src/gate.mjs";
+import { buildPlan, planToJson, STATE_ON, STATE_NAME_ONLY, STATE_HIDDEN } from "../src/gate.mjs";
 import {
   applyOverrides,
+  releaseOverrides,
   restoreOverrides,
   resolveSettingsPath,
   installHook,
@@ -114,6 +115,11 @@ async function cmdPreview(args) {
     prompt: args.prompt || null,
     useCache: !args["no-cache"],
   });
+  if (args.json) {
+    const settingsPath = resolveSettingsPath(projectDir, args.scope || cfg.scope || "auto");
+    console.log(JSON.stringify(planToJson(result, settingsPath), null, 2));
+    return 0;
+  }
   if (!result.plan) {
     console.log("gating is disabled in config (provider: disabled)");
     return 0;
@@ -160,6 +166,21 @@ async function cmdApply(args) {
   }
   console.log(res.wrote ? `  wrote ${res.settingsPath}` : `  no change to ${res.settingsPath}`);
   console.log(`  restart Claude Code (or start a new session) to pick it up\n`);
+  return 0;
+}
+
+async function cmdRelease(args) {
+  const names = args._.slice(1);
+  if (names.length === 0) {
+    console.error("usage: jev-skill-gate release <skill>... [--dir <path>] [--scope <auto|project|user>]");
+    return 1;
+  }
+  const cfg = cfgFromArgs(args);
+  const projectDir = resolve(args.dir || process.cwd());
+  const settingsPath = resolveSettingsPath(projectDir, args.scope || cfg.scope || "auto");
+  const res = releaseOverrides(settingsPath, names);
+  if (args.json) console.log(JSON.stringify(res, null, 2));
+  else console.log(`  released ${names.length} skill(s) in ${res.settingsPath}; their overrides are yours now\n`);
   return 0;
 }
 
@@ -630,6 +651,7 @@ jev-skill-gate — gate Claude Code's skill manifest with TypeSafe Jev
 
   preview     score skills and show the plan without writing anything
   apply       score skills and write skillOverrides
+  release     stop managing the named skills in this project's settings
   install     register the SessionStart hook in ~/.claude/settings.json
   uninstall   remove the hook and restore your original skillOverrides
   restore     restore skillOverrides without touching the hook
@@ -656,6 +678,7 @@ Options
   --check                   (update) report whether a newer version exists
   --force                   (update) reinstall even if already current
   --all                     show every skill in the table
+  --json                    (preview, release) print JSON on stdout
   --verbose / --quiet
 
 Environment
@@ -679,6 +702,7 @@ async function main() {
     preview: cmdPreview,
     status: cmdPreview,
     apply: cmdApply,
+    release: cmdRelease,
     hook: cmdHook,
     install: cmdInstall,
     uninstall: () => cmdUninstall(),
